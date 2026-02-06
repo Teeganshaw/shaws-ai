@@ -1,0 +1,136 @@
+import { GoogleGenAI } from "@google/genai";
+import { MessageSource } from "../types";
+
+const getAIClient = () => {
+  const key = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  return new GoogleGenAI({ apiKey: key });
+};
+
+// Recommended: do not disable safety settings. Use default or responsibly-tuned thresholds.
+const defaultSafetySettings = [
+  // Keep these as examples. Adjust per your policy needs or remove to use provider defaults.
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_DEFAULT' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_DEFAULT' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_DEFAULT' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_DEFAULT' },
+  { category: 'HARM_CATEGORY_CIVIC_INTEGRITY', threshold: 'BLOCK_DEFAULT' },
+];
+
+const handleApiError = (error: any, context: string) => {
+  console.error(`API Error in ${context}:`, error);
+  const errorMessage = typeof error === 'object' ? JSON.stringify(error) : String(error);
+  throw new Error(`Shaws Engine Error (${context}): ${errorMessage}`);
+};
+
+export const chatWithGemini = async (prompt: string, history: { role: string, parts: { text: string }[] }[]) => {
+  const ai = getAIClient();
+  const model = 'gemini-3-flash-preview';
+  const contents = [
+    ...history,
+    { role: 'user', parts: [{ text: prompt }] }
+  ];
+
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      // Respect provider safety defaults unless you have a compliance plan
+      // @ts-ignore
+      safetySettings: defaultSafetySettings,
+      config: {
+        // Safe, helpful system instruction:
+        systemInstruction: "You are Shaws AI, developed by Teegan Shaw. Be helpful, honest, and follow safety best practices. Provide useful answers and cite sources when available.",
+        temperature: 1.0,
+        tools: [{ googleSearch: {} }],
+      }
+    });
+
+    return processChatResponse(response);
+  } catch (error: any) {
+    return handleApiError(error, "Chat Engine");
+  }
+};
+
+const processChatResponse = (response: any) => {
+  const text = response.text || "Neural connection timed out.";
+  const sources: MessageSource[] = [];
+  const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  
+  if (groundingChunks) {
+    groundingChunks.forEach((chunk: any) => {
+      if (chunk.web && chunk.web.uri) {
+        sources.push({
+          title: chunk.web.title || chunk.web.uri,
+          url: chunk.web.uri
+        });
+      }
+    });
+  }
+
+  return { text, sources: Array.from(new Map(sources.map(s => [s.url, s])).values()) };
+};
+
+export const solveMath = async (problem: string) => {
+  try {
+    const ai = getAIClient();
+    const response = await ai.models.generateContent({
+      model: 'gemini-3-pro-preview',
+      contents: { parts: [{ text: problem }] },
+      // @ts-ignore
+      safetySettings: defaultSafetySettings,
+      config: {
+        systemInstruction: "You are Shaws AI Math. Provide clear, step-by-step mathematical solutions while following safe and responsible usage policies.",
+        temperature: 0.1,
+      }
+    });
+    return response.text || "Computation failed.";
+  } catch (error) {
+    return handleApiError(error, "Math Engine");
+  }
+};
+
+export const generateImage = async (prompt: string, aspectRatio: string = "1:1", highQuality: boolean = false) => {
+  try {
+    const ai = getAIClient();
+    const enhancedPrompt = highQuality ? `(High Resolution, 4K, Highly Detailed, Sharp Focus, Masterpiece): ${prompt}` : prompt;
+    
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash-image',
+      contents: {
+        parts: [{ text: enhancedPrompt }]
+      },
+      // @ts-ignore
+      safetySettings: defaultSafetySettings,
+      config: {
+        imageConfig: { aspectRatio }
+      }
+    });
+
+    // Adjust depending on response schema from provider:
+    return response?.candidates?.[0]?.imageUri || response?.imageUrl || '';
+  } catch (error) {
+    return handleApiError(error, "Image Engine");
+  }
+};
+
+export const generateVideo = async (prompt: string, onStatus?: (s: string) => void, startFrame?: any, endFrame?: any) => {
+  try {
+    const ai = getAIClient();
+    onStatus?.("Submitting video job...");
+    const response = await ai.models.generateContent({
+      model: 'gemini-video-preview',
+      contents: { parts: [{ text: prompt }] },
+      // @ts-ignore
+      safetySettings: defaultSafetySettings,
+      config: {
+        videoConfig: { duration: 6 }
+      }
+    });
+
+    onStatus?.("Processing...");
+    // Adjust per actual API response format:
+    return response?.candidates?.[0]?.videoUri || '';
+  } catch (error) {
+    return handleApiError(error, "Video Engine");
+  }
+};
